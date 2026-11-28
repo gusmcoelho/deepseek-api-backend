@@ -2,6 +2,7 @@ package dsproxy
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 type ProxyServer struct {
 	log      *log.Logger
 	proxyKey string
+	adminKey string
+	db       *DBLogger
 
 	mu     sync.Mutex
 	api    *DeepSeekAPI
@@ -66,6 +69,16 @@ func NewProxyServer(logger *log.Logger, proxyKey string) *ProxyServer {
 // flow. Must be called before the server starts serving.
 func (s *ProxyServer) AttachReuseManager(m *ReuseManager) {
 	s.sessionFlow.Stealth = m
+}
+
+// AttachDBLogger attaches an optional PostgreSQL logger for incoming questions.
+func (s *ProxyServer) AttachDBLogger(db *DBLogger) {
+	s.db = db
+}
+
+// SetAdminKey configures the secret bearer key for /admin/logs.
+func (s *ProxyServer) SetAdminKey(key string) {
+	s.adminKey = strings.TrimSpace(key)
 }
 
 // AttachSessionPool switches the history=false path to the legacy pre-warmed
@@ -184,6 +197,15 @@ func (s *ProxyServer) checkAuth(r *http.Request) bool {
 	return r.Header.Get("Authorization") == "Bearer "+s.proxyKey
 }
 
+func (s *ProxyServer) checkAdminAuth(r *http.Request) bool {
+	if s.adminKey == "" {
+		return false
+	}
+	expected := "Bearer " + s.adminKey
+	got := r.Header.Get("Authorization")
+	return subtle.ConstantTimeCompare([]byte(got), []byte(expected)) == 1
+}
+
 func (s *ProxyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	cors := func() {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -202,12 +224,36 @@ func (s *ProxyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		debugDumpClientRequest(r, nil) // headers only; handlers dump the body
 	}
 
+	path := r.URL.Path
+	if r.Method == http.MethodGet && path == "/health" {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+		return
+	}
+
+	if r.Method == http.MethodGet && path == "/admin/logs" {
+		if !s.checkAdminAuth(r) {
+			writeError(w, "Unauthorized", "authentication_error", "invalid_admin_key", 401)
+			return
+		}
+		if s.db == nil {
+			writeError(w, "Database logging not configured", "server_error", "db_disabled", 503)
+			return
+		}
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		entries, err := s.db.RecentLogs(r.Context(), limit)
+		if err != nil {
+			writeError(w, err.Error(), "server_error", "db_query_failed", 500)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"count": len(entries), "logs": entries})
+		return
+	}
+
 	if !s.checkAuth(r) {
 		writeError(w, "Bad token", "authentication_error", "invalid_api_key", 401)
 		return
 	}
 
-	path := r.URL.Path
 	if r.Method == http.MethodGet {
 		switch path {
 		case "/v1/models", "/models":
@@ -370,6 +416,10 @@ func (s *ProxyServer) handleChat(w http.ResponseWriter, r *http.Request) {
 	if capErr := model.ValidateCapabilities(search); capErr != nil {
 		writeError(w, capErr.Error(), "invalid_request_error", "model_capability", 400)
 		return
+	}
+
+	if s.db != nil {
+		s.db.LogQuestion(extractClientIP(r), extractUserQuestion(prompt), prompt, model.ID, r.UserAgent())
 	}
 
 	// Streaming needs a flusher; bail before touching any upstream state if

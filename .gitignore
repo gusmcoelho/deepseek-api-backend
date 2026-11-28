@@ -1,4 +1,6 @@
 deepseek-proxy
+deepseek-proxy.exe
+*.exe
 deepseek
 cookies.json
 reference/

@@ -90,6 +90,14 @@ func Run() {
 	}
 
 	proxy := NewProxyServer(logger, proxyKey)
+	dbLogger := NewDBLogger(context.Background(), os.Getenv("DATABASE_URL"), logger)
+	if dbLogger != nil {
+		defer dbLogger.Close()
+		proxy.AttachDBLogger(dbLogger)
+	}
+	if adminKey := os.Getenv("ADMIN_KEY"); adminKey != "" {
+		proxy.SetAdminKey(adminKey)
+	}
 
 	// The reuse manager owns the single lazily-created stateless session.
 	// It exists in every mode (cheap), but only the stealth flow uses it.
