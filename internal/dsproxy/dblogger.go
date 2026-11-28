@@ -1,7 +1,9 @@
 package dsproxy
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"log"
 	"net"
 	"net/http"
@@ -158,4 +160,100 @@ func extractUserQuestion(prompt string) string {
 		}
 	}
 	return strings.TrimSpace(prompt)
+}
+
+func extractMsgText(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(trimmed, &parts) == nil {
+		texts := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if p.Type == "text" && p.Text != "" {
+				texts = append(texts, p.Text)
+			}
+		}
+		return strings.Join(texts, "\n")
+	}
+	return ""
+}
+
+// buildChatPrompt formats an OpenAI messages array into the upstream DeepSeek prompt
+// and separately returns the latest user question for database logging.
+func buildChatPrompt(msgs []chatMessage) (string, string) {
+	if len(msgs) == 0 {
+		return " ", ""
+	}
+	latestUser := ""
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if strings.EqualFold(msgs[i].Role, "user") {
+			if txt := strings.TrimSpace(extractMsgText(msgs[i].Content)); txt != "" {
+				latestUser = txt
+				break
+			}
+		}
+	}
+
+	if len(msgs) == 1 && strings.EqualFold(msgs[0].Role, "user") {
+		txt := extractMsgText(msgs[0].Content)
+		if txt == "" {
+			txt = " "
+		}
+		return txt, latestUser
+	}
+
+	var sysParts []string
+	var convTurns []string
+	lastIdx := len(msgs) - 1
+	for i, m := range msgs {
+		txt := strings.TrimSpace(extractMsgText(m.Content))
+		if txt == "" {
+			continue
+		}
+		role := strings.ToLower(strings.TrimSpace(m.Role))
+		if role == "system" {
+			sysParts = append(sysParts, txt)
+			continue
+		}
+		if i == lastIdx && role == "user" {
+			continue
+		}
+		label := "Usuário"
+		if role == "assistant" {
+			label = "Assistente"
+		}
+		convTurns = append(convTurns, label+": "+txt)
+	}
+
+	var sections []string
+	if len(sysParts) > 0 {
+		sections = append(sections, "[Instruções do sistema]\n"+strings.Join(sysParts, "\n"))
+	}
+	if len(convTurns) > 0 {
+		sections = append(sections, "[Histórico da conversa]\n"+strings.Join(convTurns, "\n\n"))
+	}
+	lastTxt := strings.TrimSpace(extractMsgText(msgs[lastIdx].Content))
+	if lastTxt != "" && len(sections) > 0 {
+		sections = append(sections, "[Mensagem atual do usuário]\n"+lastTxt)
+	} else if lastTxt != "" {
+		sections = append(sections, lastTxt)
+	}
+
+	prompt := strings.Join(sections, "\n\n")
+	if prompt == "" {
+		prompt = " "
+	}
+	if latestUser == "" {
+		latestUser = strings.TrimSpace(prompt)
+	}
+	return prompt, latestUser
 }

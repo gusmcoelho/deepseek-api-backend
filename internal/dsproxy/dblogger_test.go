@@ -1,7 +1,9 @@
 package dsproxy
 
 import (
+	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -37,3 +39,22 @@ func TestExtractUserQuestion(t *testing.T) {
 		t.Fatalf("plain question = %q", got)
 	}
 }
+
+func TestBuildChatPrompt(t *testing.T) {
+	msgs := []chatMessage{
+		{Role: "system", Content: json.RawMessage(`"Seja direto"`)},
+		{Role: "user", Content: json.RawMessage(`"Meu nome é Gustavo"`)},
+		{Role: "assistant", Content: json.RawMessage(`"Prazer, Gustavo!"`)},
+		{Role: "user", Content: json.RawMessage(`"Qual é meu nome?"`)},
+	}
+	prompt, q := buildChatPrompt(msgs)
+	if q != "Qual é meu nome?" {
+		t.Fatalf("latest question = %q, want Qual é meu nome?", q)
+	}
+	if !strings.Contains(prompt, "[Instruções do sistema]\nSeja direto") ||
+		!strings.Contains(prompt, "Assistente: Prazer, Gustavo!") ||
+		!strings.Contains(prompt, "[Mensagem atual do usuário]\nQual é meu nome?") {
+		t.Fatalf("unexpected formatted prompt: %q", prompt)
+	}
+}
+

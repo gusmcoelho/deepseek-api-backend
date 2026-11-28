@@ -379,33 +379,17 @@ func (s *ProxyServer) handleChat(w http.ResponseWriter, r *http.Request) {
 	search := body.Search
 
 	prompt := ""
+	loggedQuestion := ""
 	if agentMode {
 		// Agent mode folds every message plus the tool contract into one
 		// role-aware prompt so the model cannot silently use tools outside
 		// the caller's OpenAI tool contract (web search stays off).
 		prompt = buildAgentPrompt(body.Messages, body.Tools)
+		loggedQuestion = extractUserQuestion(prompt)
 		search = false
 		debugf("agent prompt (%d chars):\n%s", len(prompt), prompt)
-	} else if len(body.Messages) > 0 {
-		raw := body.Messages[len(body.Messages)-1].Content
-		var s string
-		if json.Unmarshal(raw, &s) == nil {
-			prompt = s
-		} else {
-			var parts []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			}
-			if json.Unmarshal(raw, &parts) == nil {
-				texts := []string{}
-				for _, p := range parts {
-					if p.Type == "text" {
-						texts = append(texts, p.Text)
-					}
-				}
-				prompt = strings.Join(texts, "\n")
-			}
-		}
+	} else {
+		prompt, loggedQuestion = buildChatPrompt(body.Messages)
 	}
 	if prompt == "" {
 		prompt = " "
@@ -419,7 +403,7 @@ func (s *ProxyServer) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.db != nil {
-		s.db.LogQuestion(extractClientIP(r), extractUserQuestion(prompt), prompt, model.ID, r.UserAgent())
+		s.db.LogQuestion(extractClientIP(r), loggedQuestion, prompt, model.ID, r.UserAgent())
 	}
 
 	// Streaming needs a flusher; bail before touching any upstream state if
