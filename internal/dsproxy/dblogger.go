@@ -220,8 +220,12 @@ func buildChatPrompt(msgs []chatMessage) (string, string) {
 			continue
 		}
 		role := strings.ToLower(strings.TrimSpace(m.Role))
-		if role == "system" {
+		if role == "system" && i == 0 {
 			sysParts = append(sysParts, txt)
+			continue
+		}
+		if role == "system" {
+			convTurns = append(convTurns, txt)
 			continue
 		}
 		if i == lastIdx && role == "user" {

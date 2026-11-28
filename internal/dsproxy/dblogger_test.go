@@ -44,6 +44,7 @@ func TestBuildChatPrompt(t *testing.T) {
 	msgs := []chatMessage{
 		{Role: "system", Content: json.RawMessage(`"Seja direto"`)},
 		{Role: "user", Content: json.RawMessage(`"Meu nome é Gustavo"`)},
+		{Role: "system", Content: json.RawMessage(`"[mensagens anteriores omitidas]"`)},
 		{Role: "assistant", Content: json.RawMessage(`"Prazer, Gustavo!"`)},
 		{Role: "user", Content: json.RawMessage(`"Qual é meu nome?"`)},
 	}
@@ -52,7 +53,7 @@ func TestBuildChatPrompt(t *testing.T) {
 		t.Fatalf("latest question = %q, want Qual é meu nome?", q)
 	}
 	if !strings.Contains(prompt, "[Instruções do sistema]\nSeja direto") ||
-		!strings.Contains(prompt, "Assistente: Prazer, Gustavo!") ||
+		!strings.Contains(prompt, "[mensagens anteriores omitidas]\n\nAssistente: Prazer, Gustavo!") ||
 		!strings.Contains(prompt, "[Mensagem atual do usuário]\nQual é meu nome?") {
 		t.Fatalf("unexpected formatted prompt: %q", prompt)
 	}
